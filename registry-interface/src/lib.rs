@@ -154,6 +154,9 @@ pub trait RegistryInterface {
     /// Which build of the registry is live at this address.
     fn get_version(env: Env) -> u32;
 
+    /// Snapshot of the registry's initialization, governance, staking, and pause configuration.
+    fn get_contract_config(env: Env) -> ContractConfig;
+
     /// The first admin address. Errors with `NotInitialized` before the
     /// registry has been set up.
     fn get_admin(env: Env) -> Result<Address, RegistryError>;
@@ -164,6 +167,12 @@ pub trait RegistryInterface {
     /// The number of approvals a proposal needs. Errors with `NotInitialized`
     /// before the registry has been set up.
     fn get_threshold(env: Env) -> Result<u32, RegistryError>;
+
+    /// Weight assigned to an admin, or zero for an address outside the admin set.
+    fn get_admin_weight(env: Env, admin: Address) -> u32;
+
+    /// Sum of weights across the current admin set.
+    fn get_total_admin_weight(env: Env) -> u32;
 
     /// Retrieve a governance proposal by ID.
     fn get_proposal(env: Env, proposal_id: u32) -> Result<Proposal, RegistryError>;
@@ -227,14 +236,17 @@ pub trait RegistryInterface {
         limit: u32,
     ) -> Result<Vec<ContractEntry>, RegistryError>;
 
-/// `(stake_token, treasury)`, or `StakingNotConfigured` if governance has
+    /// `(stake_token, treasury)`, or `StakingNotConfigured` if governance has
     /// not opened staking yet.
     fn get_staking_config(env: Env) -> Result<(Address, Address), RegistryError>;
 
     /// The per-registration fee. Zero means registration is free.
     fn get_registration_fee(env: Env) -> i128;
 
-/// The stake a registration has to hold to stay listed. Zero means the
+    /// The deposit required for a governance proposal. Zero when disabled.
+    fn get_proposal_deposit(env: Env) -> i128;
+
+    /// The stake a registration has to hold to stay listed. Zero means the
     /// threshold is not open — nothing is refused for being under-staked.
     fn get_minimum_stake(env: Env) -> i128;
 
@@ -272,6 +284,9 @@ pub trait RegistryInterface {
     /// Every slash ever levied against a registration, oldest first. Kept
     /// after deregistration so penalties stay auditable.
     fn get_slashes(env: Env, contract_id: Address) -> Vec<SlashRecord>;
+
+    /// Whether `amount` can be slashed from `contract_id` under the current stake.
+    fn can_slash(env: Env, contract_id: Address, amount: i128) -> bool;
 
     /// Every third-party attestation recorded against a registration, oldest
     /// first. Attestations are claims, not the governance `is_verified`
@@ -374,17 +389,6 @@ pub trait RegistryInterface {
         cursor: Option<Address>,
         limit: u32,
     ) -> Vec<ContractEntry>;
-
-    /// Registrations whose normalised name starts with `prefix`, up to `limit`.
-    ///
-    /// Matching is case-insensitive: both the stored name and `prefix` are
-    /// lowercased before comparison. An unmatched prefix returns an empty
-    /// list rather than erroring.
-    ///
-    /// On-chain prefix matching is deliberately limited to a prefix scan over
-    /// the name index; anything richer (substring, fuzzy, ranked) belongs in
-    /// the indexer, not in the contract.
-    fn find_by_name_prefix(env: Env, prefix: String, limit: u32) -> Vec<ContractEntry>;
 }
 
 /// Errors the registry's read-only surface can return.
@@ -486,6 +490,12 @@ pub enum RegistryError {
     /// A reentrant call entered a guarded external-call entrypoint while
     /// another external call was already in progress.
     ReentrantCall = 47,
+    /// No two-step ownership transfer is pending for this registration.
+    NoPendingTransfer = 48,
+    /// A proposal deposit amount is negative.
+    InvalidProposalDeposit = 49,
+    /// A stale proposal deposit cannot be forfeited.
+    ProposalDepositNotForfeitable = 50,
 }
 
 /// Byte-compatible with `lumina_registry::Category`.
@@ -611,6 +621,28 @@ pub struct ContractProfilePage {
     pub has_more: bool,
 }
 
+/// Byte-compatible with `lumina_registry::ContractConfig`.
+#[contracttype]
+#[derive(Clone, Debug, PartialEq)]
+pub struct ContractConfig {
+    /// `CONTRACT_VERSION` baked into the deployed WASM.
+    pub version: u32,
+    /// True once the registry constructor or initializer has run.
+    pub initialized: bool,
+    /// Size of the current admin set.
+    pub admin_count: u32,
+    /// Current governance approval threshold.
+    pub threshold: u32,
+    /// Sum of all admin weights.
+    pub total_weight: u32,
+    /// Staking token address, if staking is configured.
+    pub staking_token: Option<Address>,
+    /// Staking treasury address, if staking is configured.
+    pub staking_treasury: Option<Address>,
+    /// Whether the registry is paused.
+    pub paused: bool,
+}
+
 /// Byte-compatible with `lumina_registry::RegistryStats`.
 #[contracttype]
 #[derive(Clone, Debug, PartialEq)]
@@ -644,6 +676,8 @@ pub struct Proposal {
     pub ready_at: u32,
     /// Whether the proposal has already been executed.
     pub executed: bool,
+    /// Address that executed the proposal, if it has been executed.
+    pub executor: Option<Address>,
 }
 
 /// Byte-compatible with `lumina_registry::ProposalAction`.
@@ -682,6 +716,12 @@ pub enum ProposalAction {
     MigrateCategory(Category, Category),
     /// Enable or disable the global pause for the registry.
     SetPaused(bool),
+    /// Set the voting weight of an admin.
+    SetAdminWeight(Address, u32),
+    /// Set the deposit required to open a new proposal.
+    SetProposalDeposit(i128),
+    /// Execute a bounded list of actions atomically.
+    Batch(Vec<ProposalAction>),
 }
 
 /// Number of ledgers a proposal of a given action must wait before execution.

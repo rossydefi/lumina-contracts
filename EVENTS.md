@@ -33,6 +33,7 @@ Events are the integration surface for downstream consumers, serving as the inte
 | `slash_split_configured` | `(treasury_bps: u32, staker_bps: u32)` | When governance changes the split of slashed funds between the treasury and the staker reward pool. | History | `slash_split_can_be_changed_by_treasury_bps` |
 | `reward_claimed` | `(staker: Address, amount: i128, pool_remaining: i128)` | When a staker claims their share of the staker reward pool. | History | `staker_can_claim_a_share_of_a_slash` |
 | `verification_set` | `(contract_id: Address, verified: bool)` | When governance grants or revokes verified status for a contract. | History | `governance_can_attest_and_later_revoke_verification` |
+| `attestation_updated` | `(contract_id: Address, attester: Address, new_label: String)` | When the same attester submits a new label for a contract, replacing their previous attestation. | Indexer | `attestation_updated_event_payload_is_complete_and_ordered` |
 | `category_pruned` | `(category: String, removed: u32)` | When dead references in a category's index are cleaned up. | | `prune_category_drops_dead_references_and_is_safe_to_repeat` |
 | `all_contracts_pruned` | `(removed: u32,)` | When dead references in the global index are cleaned up. | | `contract_count_is_live_and_total_registered_is_lifetime` |
 | `registry_upgraded` | `(new_wasm_hash: BytesN<32>, version: u32)` | When the registry contract's WASM is upgraded. | | `upgrade_carries_admin_across_swap` |
