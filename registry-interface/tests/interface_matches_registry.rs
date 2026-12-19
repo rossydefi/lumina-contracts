@@ -27,8 +27,8 @@
 //! ```
 
 use lumina_registry_interface::{
-    Category, ContractEntry, ContractPage, ContractProfile, ContractProfilePage, RegistryError,
-    RegistryInterfaceClient, RegistryStats, Reputation, SlashRecord,
+    Category, ContractConfig, ContractEntry, ContractPage, ContractProfile, ContractProfilePage,
+    RegistryError, RegistryInterfaceClient, RegistryStats, Reputation, SlashRecord,
 };
 use soroban_sdk::testutils::Address as _;
 use soroban_sdk::xdr::{ScSpecEntry, ScSpecTypeDef, ScSpecUdtUnionCaseV0};
@@ -189,11 +189,14 @@ fn load_spec() -> Spec {
 /// table is the third written-down artifact, and
 /// `the_published_trait_declares_exactly_this_surface` checks the two against
 /// each other.
-const READ_ONLY_SURFACE: [(&str, &str, &str); 35] = [
+const READ_ONLY_SURFACE: [(&str, &str, &str); 42] = [
     ("get_version", "", "U32"),
+    ("get_contract_config", "", "ContractConfig"),
     ("get_admin", "", "Result<Address, RegistryError>"),
     ("get_admins", "", "Result<Vec<Address>, RegistryError>"),
     ("get_threshold", "", "Result<U32, RegistryError>"),
+    ("get_admin_weight", "admin: Address", "U32"),
+    ("get_total_admin_weight", "", "U32"),
     (
         "get_proposal",
         "proposal_id: U32",
@@ -224,11 +227,13 @@ const READ_ONLY_SURFACE: [(&str, &str, &str); 35] = [
         "Result<(Address, Address), RegistryError>",
     ),
     ("get_registration_fee", "", "I128"),
+    ("get_proposal_deposit", "", "I128"),
     ("get_stake", "contract_id: Address", "I128"),
     ("is_verified", "contract_id: Address", "Bool"),
     ("is_registered", "contract_id: Address", "Bool"),
     ("get_registry_stats", "", "RegistryStats"),
     ("get_slashes", "contract_id: Address", "Vec<SlashRecord>"),
+    ("can_slash", "contract_id: Address, amount: I128", "Bool"),
     (
         "get_attestations",
         "contract_id: Address",
@@ -269,7 +274,17 @@ const READ_ONLY_SURFACE: [(&str, &str, &str); 35] = [
         "ContractPage",
     ),
     (
+        "get_active_contracts_by_stake",
+        "offset: U32, limit: U32",
+        "ContractPage",
+    ),
+    (
         "get_active_profiles_page",
+        "offset: U32, limit: U32",
+        "ContractProfilePage",
+    ),
+    (
+        "get_active_profiles_by_stake",
         "offset: U32, limit: U32",
         "ContractProfilePage",
     ),
@@ -529,7 +544,7 @@ fn interface_types_match_the_registry() {
     assert_struct(
         &spec,
         "ContractProfile",
-        "{entry: ContractEntry, reputation: Reputation, superseded_by: Option<Address>}",
+        "{entry: ContractEntry, metadata_uri: Option<String>, registered_at_ts: U64, reputation: Reputation, superseded_by: Option<Address>}",
     );
     assert_struct(
         &spec,
@@ -539,7 +554,7 @@ fn interface_types_match_the_registry() {
     assert_struct(
         &spec,
         "Reputation",
-        "{slashed_total: I128, stake: I128, verified: Bool, withdraw_locked_until: U32}",
+        "{slashed_total: I128, stake: I128, verified: Bool, withdraw_locked: Bool, withdraw_locked_until: U32}",
     );
     assert_struct(
         &spec,
@@ -558,6 +573,12 @@ fn interface_types_match_the_registry() {
     );
     assert_struct(
         &spec,
+        "ContractConfig",
+        "{admin_count: U32, initialized: Bool, paused: Bool, staking_token: Option<Address>, \
+         staking_treasury: Option<Address>, threshold: U32, total_weight: U32, version: U32}",
+    );
+    assert_struct(
+        &spec,
         "RegistryStats",
         "{active_count: U32, staked_count: U32, total_registered: U32, total_staked: I128, \
          verified_count: U32}",
@@ -565,7 +586,7 @@ fn interface_types_match_the_registry() {
     assert_struct(
         &spec,
         "Proposal",
-        "{action: ProposalAction, approvals: Vec<Address>, executed: Bool, id: U32, \
+        "{action: ProposalAction, approvals: Vec<Address>, executed: Bool, executor: Option<Address>, id: U32, \
          proposer: Address, ready_at: U32}",
     );
 
@@ -585,7 +606,9 @@ fn interface_types_match_the_registry() {
          ChangeThreshold(U32),ConfigureStaking(Address,Address),SetVerified(Address,Bool),\
          Slash(Address,I128,String),SetAllowlistEnabled(Bool),SetAllowlisted(Address,Bool),\
          ConfigureRegistrationRateLimit(U32,U32),SetRegistrationFee(I128),\
-         ConfigureMinimumStake(I128),WithdrawFromTreasury(I128)",
+         ConfigureMinimumStake(I128),WithdrawFromTreasury(I128),\
+         MigrateCategory(Category,Category),SetPaused(Bool),SetAdminWeight(Address,U32),\
+         SetProposalDeposit(I128),Batch(Vec<ProposalAction>)",
     );
 }
 
@@ -659,6 +682,14 @@ fn interface_error_codes_match_the_registry() {
             RegistryError::OverlappingAddress as u32,
             "OverlappingAddress",
         ),
+        (
+            RegistryError::InvalidProposalDeposit as u32,
+            "InvalidProposalDeposit",
+        ),
+        (
+            RegistryError::ProposalDepositNotForfeitable as u32,
+            "ProposalDepositNotForfeitable",
+        ),
     ];
 
     for (code, name) in declared {
@@ -684,6 +715,7 @@ fn the_client_is_constructible_and_typed() {
     let _client: RegistryInterfaceClient = RegistryInterfaceClient::new(&env, &registry);
 
     // The re-declared types are the ones a consumer actually names.
+    let _: Option<ContractConfig> = None;
     let _: Option<ContractEntry> = None;
     let _: Option<ContractProfile> = None;
     let _: Option<Reputation> = None;

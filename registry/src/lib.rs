@@ -315,6 +315,10 @@ pub enum RegistryError {
     ReentrantCall = 47,
     /// No two-step ownership transfer is pending for this registration.
     NoPendingTransfer = 48,
+    /// A proposal deposit amount is negative.
+    InvalidProposalDeposit = 49,
+    /// A stale proposal deposit cannot be forfeited.
+    ProposalDepositNotForfeitable = 50,
 }
 
 // ─── Storage shapes ────────────────────────────────────────────────────────
@@ -1598,7 +1602,7 @@ impl LuminaRegistry {
     ) -> Result<u32, RegistryError> {
         proposer.require_auth();
         let admins = Self::admin_index(&env);
-        Self::assert_is_admin(&admins, &proposer)?;
+        access_control::assert_admin(&admins, &proposer)?;
         if amount < 0 {
             return Err(RegistryError::InvalidProposalDeposit);
         }

@@ -14,7 +14,7 @@
 //! Issue #71: Assert every documented event is actually emitted.
 
 use soroban_sdk::testutils::{Address as _, Events, Ledger};
-use soroban_sdk::{Address, Env, Symbol, TryFromVal, Vec};
+use soroban_sdk::{Address, Env, String, Symbol, TryFromVal, Vec};
 
 use lumina_registry::{Category, LuminaRegistry, LuminaRegistryClient};
 
@@ -83,6 +83,51 @@ fn assert_event_emitted(env: &Env, contract: &Address, topic: &str) {
         found,
         "expected event '{topic}' to be emitted by {contract:?}"
     );
+}
+
+// ─── attestation_updated ───────────────────────────────────────────────────
+// Consumer: Indexer
+
+#[test]
+fn attestation_updated_event_payload_is_complete_and_ordered() {
+    let (env, client, _admin) = setup();
+    let (_owner, target) = register_sample(&env, &client);
+    let attester = Address::generate(&env);
+
+    client.attest(&attester, &target, &String::from_str(&env, "audited"));
+    client.attest(
+        &attester,
+        &target,
+        &String::from_str(&env, "security-reviewed"),
+    );
+
+    let events = env.events().all();
+    let event_topic = Symbol::new(&env, "attestation_updated");
+    let mut found = false;
+
+    for (emitter, topics, data) in events.iter() {
+        if &emitter != &client.address {
+            continue;
+        }
+
+        if topics.len() != 1
+            || Symbol::try_from_val(&env, &topics.get(0).unwrap())
+                .map(|topic| topic != event_topic)
+                .unwrap_or(true)
+        {
+            continue;
+        }
+
+        found = true;
+        let (event_contract, event_attester, new_label): (Address, Address, String) =
+            <(Address, Address, String)>::try_from_val(&env, &data)
+                .expect("attestation_updated payload must be (Address, Address, String)");
+        assert_eq!(event_contract, target);
+        assert_eq!(event_attester, attester);
+        assert_eq!(new_label, String::from_str(&env, "security-reviewed"));
+    }
+
+    assert!(found, "attestation_updated event was not emitted");
 }
 
 // ─── contract_registered ────────────────────────────────────────────────────
